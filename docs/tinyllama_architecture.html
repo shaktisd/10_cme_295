@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TinyLlama-1.1B Architecture</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: #0f1117;
+    color: #e2e8f0;
+    min-height: 100vh;
+    padding: 32px 16px;
+  }
+
+  h1 {
+    text-align: center;
+    font-size: 1.8rem;
+    font-weight: 700;
+    color: #f8fafc;
+    margin-bottom: 4px;
+  }
+  .subtitle {
+    text-align: center;
+    font-size: 0.85rem;
+    color: #94a3b8;
+    margin-bottom: 36px;
+    letter-spacing: 0.05em;
+  }
+
+  /* ── layout ── */
+  .page { max-width: 960px; margin: 0 auto; }
+
+  /* ── top-level model box ── */
+  .model-box {
+    border: 2px solid #334155;
+    border-radius: 16px;
+    padding: 24px 20px;
+    background: #1e2433;
+  }
+
+  /* ── section labels ── */
+  .section-label {
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #64748b;
+    margin-bottom: 10px;
+  }
+
+  /* ── blocks ── */
+  .block {
+    border-radius: 10px;
+    padding: 10px 16px;
+    margin-bottom: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.82rem;
+    cursor: pointer;
+    transition: filter 0.15s, transform 0.15s;
+    position: relative;
+  }
+  .block:hover { filter: brightness(1.15); transform: translateX(2px); }
+  .block-name { font-weight: 600; }
+  .block-dim { font-size: 0.72rem; color: #cbd5e1; opacity: 0.85; }
+
+  /* colors */
+  .c-embed  { background: #1e3a5f; border: 1px solid #2563eb; }
+  .c-norm   { background: #2d1b4e; border: 1px solid #7c3aed; }
+  .c-attn   { background: #1a3a2a; border: 1px solid #16a34a; }
+  .c-gqa    { background: #0f2d1a; border: 1px solid #15803d; }
+  .c-rope   { background: #1c2e1a; border: 1px solid #4ade80; }
+  .c-ffn    { background: #3b2005; border: 1px solid #d97706; }
+  .c-res    { background: #2d2020; border: 1px solid #dc2626; }
+  .c-out    { background: #1e2d3d; border: 1px solid #0ea5e9; }
+  .c-lmhead { background: #1e1e3a; border: 1px solid #818cf8; }
+
+  /* ── transformer layer accordion ── */
+  .layer-wrapper {
+    border: 1px solid #334155;
+    border-radius: 12px;
+    margin-bottom: 6px;
+    overflow: hidden;
+  }
+  .layer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    background: #1a2035;
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.15s;
+  }
+  .layer-header:hover { background: #222b45; }
+  .layer-header-left { display: flex; align-items: center; gap: 10px; }
+  .layer-badge {
+    font-size: 0.68rem;
+    font-weight: 700;
+    background: #0f172a;
+    border: 1px solid #475569;
+    border-radius: 6px;
+    padding: 2px 8px;
+    color: #94a3b8;
+  }
+  .layer-title { font-size: 0.82rem; font-weight: 600; color: #e2e8f0; }
+  .layer-summary { font-size: 0.72rem; color: #64748b; }
+  .chevron { transition: transform 0.2s; font-size: 0.75rem; color: #64748b; }
+  .chevron.open { transform: rotate(90deg); }
+
+  .layer-body {
+    display: none;
+    padding: 12px 16px 14px;
+    background: #131929;
+    border-top: 1px solid #1e2d3d;
+  }
+  .layer-body.open { display: block; }
+
+  /* ── connector arrows ── */
+  .arrow {
+    text-align: center;
+    color: #475569;
+    font-size: 1rem;
+    line-height: 1;
+    margin: 2px 0;
+  }
+
+  /* ── detail table inside layer ── */
+  .detail-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .detail-card {
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.75rem;
+  }
+  .detail-card .dc-title { font-weight: 700; margin-bottom: 4px; font-size: 0.7rem; letter-spacing: 0.06em; }
+  .detail-card ul { list-style: none; padding: 0; }
+  .detail-card ul li { padding: 1px 0; color: #cbd5e1; }
+  .detail-card ul li span { color: #94a3b8; font-size: 0.68rem; }
+
+  /* ── stats strip ── */
+  .stats-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 20px 0 24px;
+    justify-content: center;
+  }
+  .stat-pill {
+    background: #1e2433;
+    border: 1px solid #334155;
+    border-radius: 999px;
+    padding: 5px 14px;
+    font-size: 0.75rem;
+    display: flex;
+    gap: 6px;
+  }
+  .stat-pill .sp-label { color: #64748b; }
+  .stat-pill .sp-value { color: #f1f5f9; font-weight: 600; }
+
+  /* ── tooltip ── */
+  .tooltip-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px; height: 16px;
+    background: #334155;
+    border-radius: 50%;
+    font-size: 0.6rem;
+    color: #94a3b8;
+    cursor: help;
+    margin-left: 6px;
+    position: relative;
+  }
+  .tooltip-icon:hover .tooltip-text { display: block; }
+  .tooltip-text {
+    display: none;
+    position: absolute;
+    bottom: 120%;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.7rem;
+    width: 220px;
+    color: #cbd5e1;
+    z-index: 100;
+    line-height: 1.5;
+    pointer-events: none;
+  }
+
+  .divider { border: none; border-top: 1px solid #1e293b; margin: 14px 0; }
+
+  .layers-count-note {
+    text-align: center;
+    font-size: 0.72rem;
+    color: #475569;
+    padding: 6px;
+    font-style: italic;
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <h1>TinyLlama-1.1B-Chat Architecture</h1>
+  <p class="subtitle">LlamaForCausalLM &nbsp;·&nbsp; 1,100,048,384 parameters &nbsp;·&nbsp; Click any layer to expand</p>
+
+  <!-- stats strip -->
+  <div class="stats-strip">
+    <div class="stat-pill"><span class="sp-label">Layers</span><span class="sp-value">22</span></div>
+    <div class="stat-pill"><span class="sp-label">Hidden dim</span><span class="sp-value">2048</span></div>
+    <div class="stat-pill"><span class="sp-label">Q heads</span><span class="sp-value">32</span></div>
+    <div class="stat-pill"><span class="sp-label">KV heads (GQA)</span><span class="sp-value">8</span></div>
+    <div class="stat-pill"><span class="sp-label">Head dim</span><span class="sp-value">64</span></div>
+    <div class="stat-pill"><span class="sp-label">FFN dim</span><span class="sp-value">5632</span></div>
+    <div class="stat-pill"><span class="sp-label">Vocab size</span><span class="sp-value">32,000</span></div>
+    <div class="stat-pill"><span class="sp-label">Context length</span><span class="sp-value">2048</span></div>
+    <div class="stat-pill"><span class="sp-label">Dtype</span><span class="sp-value">float16</span></div>
+  </div>
+
+  <div class="model-box">
+
+    <!-- INPUT -->
+    <div class="section-label">Input</div>
+    <div class="block c-embed" onclick="showTooltipBlock(this, 'Token IDs — integers in [0, 32000). Shape: [batch, seq_len]')">
+      <div>
+        <div class="block-name">Token Embedding &nbsp;<span style="font-size:0.7rem;color:#60a5fa">embed_tokens</span></div>
+        <div class="block-dim">vocab_size=32,000 &nbsp;→&nbsp; hidden_dim=2048</div>
+      </div>
+      <div class="block-dim" style="text-align:right">[B, L] → [B, L, 2048]</div>
+    </div>
+    <div class="arrow">↓</div>
+
+    <!-- TRANSFORMER LAYERS -->
+    <div class="section-label" style="margin-top:12px">Transformer Layers × 22</div>
+
+    <!-- Layer 0 — always expanded as example -->
+    <div class="layer-wrapper">
+      <div class="layer-header" onclick="toggleLayer(this)">
+        <div class="layer-header-left">
+          <span class="layer-badge">Layer 0</span>
+          <span class="layer-title">Decoder Block</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <span class="layer-summary">RMSNorm → GQA+RoPE → RMSNorm → SwiGLU FFN</span>
+          <span class="chevron open">▶</span>
+        </div>
+      </div>
+      <div class="layer-body open" id="layer-detail-0">
+        <!-- sub-blocks -->
+        <div class="block c-norm" style="margin-bottom:4px">
+          <div><div class="block-name">Input RMSNorm <span style="font-size:0.7rem;color:#a78bfa">input_layernorm</span></div>
+          <div class="block-dim">Normalises hidden states. No bias. ε = 1e-5</div></div>
+          <div class="block-dim">[B, L, 2048]</div>
+        </div>
+        <div class="arrow">↓</div>
+
+        <!-- Attention block -->
+        <div style="border:1px solid #166534;border-radius:8px;padding:10px;margin-bottom:4px;background:#0a1f12">
+          <div style="font-size:0.7rem;font-weight:700;color:#4ade80;margin-bottom:8px;letter-spacing:0.08em">GROUPED QUERY ATTENTION (GQA)</div>
+
+          <div class="block c-attn" style="margin-bottom:4px">
+            <div><div class="block-name">q_proj</div><div class="block-dim">Linear: 2048 → 2048 &nbsp;(32 heads × 64 dim)</div></div>
+            <div class="block-dim">[B, L, 2048]</div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:4px">
+            <div class="block c-gqa" style="margin:0">
+              <div><div class="block-name">k_proj</div><div class="block-dim">2048 → 256 &nbsp;(8 heads × 32 dim)</div></div>
+            </div>
+            <div class="block c-gqa" style="margin:0">
+              <div><div class="block-name">v_proj</div><div class="block-dim">2048 → 256 &nbsp;(8 heads × 32 dim)</div></div>
+            </div>
+          </div>
+          <div class="block c-rope" style="margin-bottom:4px">
+            <div><div class="block-name">RoPE <span style="font-size:0.7rem;color:#86efac">Rotary Position Embedding</span></div>
+            <div class="block-dim">Applied to Q and K. base=10000. No learned params.</div></div>
+          </div>
+          <div class="block c-attn" style="margin-bottom:4px">
+            <div>
+              <div class="block-name">Scaled Dot-Product Attention</div>
+              <div class="block-dim">Each Q head (dim=64) attends to its assigned KV head (dim=32) via repeat interleave (4 Q per KV head)</div>
+              <div class="block-dim" style="margin-top:2px;color:#86efac">Attention(Q,K,V) = softmax(QKᵀ / √64) · V</div>
+            </div>
+            <div class="block-dim" style="text-align:right">Causal mask</div>
+          </div>
+          <div class="block c-attn" style="margin:0">
+            <div><div class="block-name">o_proj</div><div class="block-dim">Linear: 2048 → 2048. Projects concatenated heads back.</div></div>
+            <div class="block-dim">[B, L, 2048]</div>
+          </div>
+        </div>
+
+        <div class="block c-res" style="margin-bottom:4px">
+          <div><div class="block-name">Residual Add</div><div class="block-dim">hidden = hidden + attn_output</div></div>
+        </div>
+        <div class="arrow">↓</div>
+
+        <div class="block c-norm" style="margin-bottom:4px">
+          <div><div class="block-name">Post-Attention RMSNorm <span style="font-size:0.7rem;color:#a78bfa">post_attention_layernorm</span></div>
+          <div class="block-dim">Normalises before FFN. ε = 1e-5</div></div>
+          <div class="block-dim">[B, L, 2048]</div>
+        </div>
+        <div class="arrow">↓</div>
+
+        <!-- FFN -->
+        <div style="border:1px solid #92400e;border-radius:8px;padding:10px;margin-bottom:4px;background:#1c0d00">
+          <div style="font-size:0.7rem;font-weight:700;color:#fbbf24;margin-bottom:8px;letter-spacing:0.08em">SwiGLU FEED-FORWARD NETWORK (MLP)</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:4px">
+            <div class="block c-ffn" style="margin:0">
+              <div><div class="block-name">gate_proj</div><div class="block-dim">2048 → 5632</div></div>
+            </div>
+            <div class="block c-ffn" style="margin:0">
+              <div><div class="block-name">up_proj</div><div class="block-dim">2048 → 5632</div></div>
+            </div>
+          </div>
+          <div class="block c-ffn" style="margin-bottom:4px">
+            <div><div class="block-name">SiLU(gate_proj) × up_proj</div>
+            <div class="block-dim">Element-wise gate. SwiGLU activation (no bias)</div></div>
+          </div>
+          <div class="block c-ffn" style="margin:0">
+            <div><div class="block-name">down_proj</div><div class="block-dim">5632 → 2048</div></div>
+          </div>
+        </div>
+
+        <div class="block c-res" style="margin:0">
+          <div><div class="block-name">Residual Add</div><div class="block-dim">hidden = hidden + ffn_output</div></div>
+        </div>
+
+        <hr class="divider" />
+        <div class="detail-grid">
+          <div class="detail-card" style="background:#0f1a2e;border:1px solid #1e3a5f">
+            <div class="dc-title" style="color:#60a5fa">ATTENTION DIMS</div>
+            <ul>
+              <li>Q shape &nbsp;<span>[B, L, 2048]</span></li>
+              <li>K / V shape &nbsp;<span>[B, L, 256]</span></li>
+              <li>After reshape →</li>
+              <li>Q &nbsp;<span>[32, L, 64]</span></li>
+              <li>K / V &nbsp;<span>[8, L, 32]</span></li>
+              <li>GQA ratio &nbsp;<span>4 Q heads per KV head</span></li>
+            </ul>
+          </div>
+          <div class="detail-card" style="background:#1c0d00;border:1px solid #92400e">
+            <div class="dc-title" style="color:#fbbf24">FFN DIMS</div>
+            <ul>
+              <li>Input &nbsp;<span>2048</span></li>
+              <li>Intermediate &nbsp;<span>5632</span></li>
+              <li>Output &nbsp;<span>2048</span></li>
+              <li>Activation &nbsp;<span>SiLU (SwiGLU)</span></li>
+              <li>Expansion ratio &nbsp;<span>≈ 2.75×</span></li>
+              <li>Bias &nbsp;<span>None</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Layers 1-21 collapsed -->
+    <div id="collapsed-layers"></div>
+    <div class="layers-count-note">↕ Layers 1 – 21 share identical structure (click to expand)</div>
+    <div class="arrow" style="margin-top:6px">↓</div>
+
+    <!-- OUTPUT -->
+    <div class="section-label" style="margin-top:12px">Output Head</div>
+    <div class="block c-norm">
+      <div><div class="block-name">Final RMSNorm &nbsp;<span style="font-size:0.7rem;color:#a78bfa">norm</span></div>
+      <div class="block-dim">Applied to last hidden state. ε = 1e-5</div></div>
+      <div class="block-dim">[B, L, 2048]</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="block c-lmhead">
+      <div><div class="block-name">LM Head &nbsp;<span style="font-size:0.7rem;color:#818cf8">lm_head</span></div>
+      <div class="block-dim">Linear: 2048 → 32,000 (no bias). Weights tied to embed_tokens.</div></div>
+      <div class="block-dim">[B, L, 32000]</div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="block c-out">
+      <div><div class="block-name">Logits / softmax → next token</div>
+      <div class="block-dim">During generation: only last position matters. Argmax or sample.</div></div>
+      <div class="block-dim">[B, 32000]</div>
+    </div>
+
+  </div><!-- /model-box -->
+
+  <!-- KV CACHE note -->
+  <div style="margin-top:24px;border:1px solid #1e3a5f;border-radius:12px;padding:18px 20px;background:#0d1a2e">
+    <div style="font-size:0.7rem;font-weight:700;letter-spacing:0.1em;color:#60a5fa;margin-bottom:10px">WHY K AND V ARE CACHED (NOT Q)</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;font-size:0.78rem">
+      <div style="background:#0f172a;border-radius:8px;padding:10px 12px;border:1px solid #1e293b">
+        <div style="color:#4ade80;font-weight:700;margin-bottom:4px">Q — Query</div>
+        <div style="color:#94a3b8">Represents the <em>current</em> token asking "what do I need?". Changes every step. <strong style="color:#f87171">Never cached.</strong></div>
+      </div>
+      <div style="background:#0f172a;border-radius:8px;padding:10px 12px;border:1px solid #1e293b">
+        <div style="color:#60a5fa;font-weight:700;margin-bottom:4px">K — Key</div>
+        <div style="color:#94a3b8">Represents what each <em>past</em> token offers as a lookup key. Fixed once computed. <strong style="color:#4ade80">Cached per layer.</strong></div>
+      </div>
+      <div style="background:#0f172a;border-radius:8px;padding:10px 12px;border:1px solid #1e293b">
+        <div style="color:#fbbf24;font-weight:700;margin-bottom:4px">V — Value</div>
+        <div style="color:#94a3b8">Represents what each <em>past</em> token contributes as content. Fixed once computed. <strong style="color:#4ade80">Cached per layer.</strong></div>
+      </div>
+    </div>
+    <div style="margin-top:12px;font-size:0.75rem;color:#64748b">
+      TinyLlama has <strong style="color:#e2e8f0">22 layers × 8 KV heads × 32 dim</strong> = 
+      <strong style="color:#e2e8f0">5,632 values per token</strong> stored in the KV cache (float16 → ~11 KB per token for the full model).
+    </div>
+  </div>
+
+</div><!-- /page -->
+
+<script>
+  // Build collapsed layers 1-21
+  const container = document.getElementById('collapsed-layers');
+  for (let i = 1; i <= 21; i++) {
+    const w = document.createElement('div');
+    w.className = 'layer-wrapper';
+    w.innerHTML = `
+      <div class="layer-header" onclick="toggleLayer(this)">
+        <div class="layer-header-left">
+          <span class="layer-badge">Layer ${i}</span>
+          <span class="layer-title">Decoder Block</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <span class="layer-summary">RMSNorm → GQA+RoPE → RMSNorm → SwiGLU FFN</span>
+          <span class="chevron">▶</span>
+        </div>
+      </div>
+      <div class="layer-body">
+        <div style="color:#94a3b8;font-size:0.78rem;padding:4px 0">
+          Identical structure to Layer 0. All weight matrices are independent (not shared across layers).
+        </div>
+        <div class="detail-grid" style="margin-top:10px">
+          <div class="detail-card" style="background:#0f1a2e;border:1px solid #1e3a5f">
+            <div class="dc-title" style="color:#60a5fa">PROJECTIONS</div>
+            <ul>
+              <li>q_proj &nbsp;<span>2048→2048</span></li>
+              <li>k_proj &nbsp;<span>2048→256</span></li>
+              <li>v_proj &nbsp;<span>2048→256</span></li>
+              <li>o_proj &nbsp;<span>2048→2048</span></li>
+              <li>input_layernorm &nbsp;<span>RMSNorm(2048)</span></li>
+              <li>post_attn_layernorm &nbsp;<span>RMSNorm(2048)</span></li>
+            </ul>
+          </div>
+          <div class="detail-card" style="background:#1c0d00;border:1px solid #92400e">
+            <div class="dc-title" style="color:#fbbf24">FFN PROJECTIONS</div>
+            <ul>
+              <li>gate_proj &nbsp;<span>2048→5632</span></li>
+              <li>up_proj &nbsp;<span>2048→5632</span></li>
+              <li>down_proj &nbsp;<span>5632→2048</span></li>
+              <li>activation &nbsp;<span>SiLU</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    `;
+    container.appendChild(w);
+  }
+
+  function toggleLayer(header) {
+    const body = header.nextElementSibling;
+    const chevron = header.querySelector('.chevron');
+    const isOpen = body.classList.contains('open');
+    body.classList.toggle('open', !isOpen);
+    chevron.classList.toggle('open', !isOpen);
+  }
+</script>
+</body>
+</html>

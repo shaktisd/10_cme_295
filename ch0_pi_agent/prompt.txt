@@ -1,0 +1,6 @@
+Write all the code inside ch0_pi_agent.
+Write a fast api agent that can call a pi agent via RPC.
+Refer to RPC docs - https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md
+Underlying model will be ollama gemma4:e4b-it-q4_K_M 
+Pi - https://github.com/earendil-works/pi/tree/main
+Make a basic chat ui that will call fast api and display streamed responses from the pi agent.
