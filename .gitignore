@@ -8,3 +8,10 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Model checkpoints
+ch0_tiny_llm/checkpoints/*.pt
+!ch0_tiny_llm/checkpoints/best_model.pt
+ch0_tiny_llm/checkpoints/*.json
+ch0_tiny_llm/checkpoints/ckpt_step500.pt
+ch0_tiny_llm/How_SmallGPT_transforms_math_into_stories.m4a

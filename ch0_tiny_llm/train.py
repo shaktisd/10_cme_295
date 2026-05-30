@@ -163,7 +163,7 @@ def estimate_loss(model: SmallGPT, val_loader: DataLoader, device: str) -> float
 # Main training loop
 # ─────────────────────────────────────────────────────────────
 
-def train():
+def train(resume_path: str = None):
     print(f"\n{'='*60}")
     print(f"  SmallGPT Training on TinyStories")
     print(f"  Device : {cfg.device}")
@@ -261,15 +261,53 @@ def train():
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimiser, lr_lambda)
 
-    # ── Step 7: Training loop ─────────────────────────────────
-    global_step = 0
+    # ── Step 7: Optionally resume from checkpoint ────────────────────────────
+    global_step   = 0
     best_val_loss = float("inf")
+    skip_steps    = 0   # batches already seen in the resume epoch
 
-    for epoch in range(1, cfg.max_epochs + 1):
+    if resume_path:
+        # "auto" → pick the most recently modified .pt file
+        if resume_path == "auto":
+            resume_path = find_latest_checkpoint(SAVE_DIR)
+        if resume_path and os.path.isfile(resume_path):
+            print(f"\n[Resume] Loading: {resume_path}")
+            ckpt          = torch.load(resume_path, map_location=cfg.device)
+            model.load_state_dict(ckpt["model_state"])
+            optimiser.load_state_dict(ckpt["optim_state"])
+            global_step   = ckpt["step"]
+            best_val_loss = ckpt.get("best_val_loss", ckpt["loss"])
+            skip_steps    = global_step % len(train_loader)
+            if "scheduler_state" in ckpt:
+                scheduler.load_state_dict(ckpt["scheduler_state"])
+            else:
+                # Checkpoint was saved before scheduler state was tracked;
+                # fast-forward the LR schedule to the correct position.
+                for _ in range(global_step):
+                    scheduler.step()
+            print(
+                f"[Resume] global_step={global_step}  "
+                f"best_val_loss={best_val_loss:.4f}  "
+                f"skipping {skip_steps} batches in first epoch"
+            )
+        else:
+            print(f"[Resume] Checkpoint not found: {resume_path!r} — starting fresh")
+
+    # Compute which epoch to start from so we don't re-run completed epochs.
+    steps_per_epoch = len(train_loader)
+    start_epoch     = min(global_step // steps_per_epoch + 1, cfg.max_epochs + 1)
+
+    # ── Step 8: Training loop ─────────────────────────────────
+    for epoch in range(start_epoch, cfg.max_epochs + 1):
         model.train()
         epoch_start = time.time()
 
         for batch_idx, (input_ids, targets) in enumerate(train_loader):
+            # Skip batches we already processed before the checkpoint was saved.
+            # Only relevant during the first epoch when resuming.
+            if epoch == start_epoch and batch_idx < skip_steps:
+                continue
+
             input_ids = input_ids.to(cfg.device)
             targets   = targets.to(cfg.device)
 
@@ -305,22 +343,30 @@ def train():
                 # Save if this is the best model so far
                 if val_loss < best_val_loss:
                     best_val_loss = val_loss
-                    _save_checkpoint(model, model_config, optimiser, global_step,
-                                     val_loss, os.path.join(SAVE_DIR, "best_model.pt"))
+                    _save_checkpoint(
+                        model, model_config, optimiser, global_step, val_loss,
+                        os.path.join(SAVE_DIR, "best_model.pt"),
+                        scheduler=scheduler, best_val_loss=best_val_loss,
+                    )
                     print(f"  ✓ Best model saved (val_loss={val_loss:.4f})")
 
             # ── Periodic checkpoint ───────────────────────────
             if global_step % cfg.save_interval == 0:
-                _save_checkpoint(model, model_config, optimiser, global_step,
-                                 loss.item(),
-                                 os.path.join(SAVE_DIR, f"ckpt_step{global_step}.pt"))
+                _save_checkpoint(
+                    model, model_config, optimiser, global_step, loss.item(),
+                    os.path.join(SAVE_DIR, f"ckpt_step{global_step}.pt"),
+                    scheduler=scheduler, best_val_loss=best_val_loss,
+                )
 
         elapsed = time.time() - epoch_start
         print(f"\n[Epoch {epoch} done]  time={elapsed:.1f}s\n")
 
     # ── Final checkpoint ──────────────────────────────────────
-    _save_checkpoint(model, model_config, optimiser, global_step,
-                     loss.item(), os.path.join(SAVE_DIR, "final_model.pt"))
+    _save_checkpoint(
+        model, model_config, optimiser, global_step, loss.item(),
+        os.path.join(SAVE_DIR, "final_model.pt"),
+        scheduler=scheduler, best_val_loss=best_val_loss,
+    )
     print(f"\nTraining complete!  Best val loss: {best_val_loss:.4f}")
     print(f"Checkpoints saved to: {SAVE_DIR}")
 
@@ -336,25 +382,31 @@ def _save_checkpoint(
     step: int,
     loss: float,
     path: str,
+    scheduler=None,
+    best_val_loss: float = None,
 ) -> None:
     """
     Save everything needed to resume training or run inference.
     The checkpoint stores:
-      - model_config : so we can re-create the architecture without hard-coding it
-      - model_state  : the learned weights
-      - optim_state  : so training can be resumed exactly
-      - step / loss  : metadata
+      - model_config    : so we can re-create the architecture without hard-coding it
+      - model_state     : the learned weights
+      - optim_state     : AdamW moment buffers — so training resumes exactly
+      - scheduler_state : LR schedule position — so LR is correct after resume
+      - best_val_loss   : tracked best so far — so resume doesn't overwrite a better ckpt
+      - step / loss     : metadata
     """
-    torch.save(
-        {
-            "model_config": vars(config),    # dataclass → plain dict
-            "model_state":  model.state_dict(),
-            "optim_state":  optimiser.state_dict(),
-            "step":         step,
-            "loss":         loss,
-        },
-        path,
-    )
+    payload = {
+        "model_config": vars(config),    # dataclass → plain dict
+        "model_state":  model.state_dict(),
+        "optim_state":  optimiser.state_dict(),
+        "step":         step,
+        "loss":         loss,
+    }
+    if scheduler is not None:
+        payload["scheduler_state"] = scheduler.state_dict()
+    if best_val_loss is not None:
+        payload["best_val_loss"] = best_val_loss
+    torch.save(payload, path)
 
 
 def load_checkpoint(path: str, device: str = "cpu"):
@@ -372,9 +424,44 @@ def load_checkpoint(path: str, device: str = "cpu"):
     return model, ckpt["step"], ckpt["loss"]
 
 
+def find_latest_checkpoint(save_dir: str) -> str | None:
+    """
+    Scan *save_dir* and return the path of the most recently modified .pt file,
+    or None if no checkpoints exist yet.
+
+    Used by train(resume_path="auto") so you don't have to type the exact filename.
+    """
+    if not os.path.isdir(save_dir):
+        return None
+    pts = [
+        os.path.join(save_dir, f)
+        for f in os.listdir(save_dir)
+        if f.endswith(".pt")
+    ]
+    if not pts:
+        return None
+    return max(pts, key=os.path.getmtime)
+
+
 # ─────────────────────────────────────────────────────────────
 # Entry point
 # ─────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    train()
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Train SmallGPT on TinyStories")
+    parser.add_argument(
+        "--resume",
+        nargs="?",          # --resume  (no value) → "auto";  --resume path.pt → path
+        const="auto",
+        default=None,
+        metavar="CHECKPOINT",
+        help=(
+            "Resume training from a checkpoint. "
+            "Omit the path to auto-pick the latest file in ./checkpoints/, "
+            "or pass an explicit path: --resume checkpoints/ckpt_step500.pt"
+        ),
+    )
+    args = parser.parse_args()
+    train(resume_path=args.resume)
